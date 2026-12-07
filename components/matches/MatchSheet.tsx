@@ -322,7 +322,7 @@ export function MatchSheet({
   }
 
   function canSeeLineup(side: MatchSide, blockNumber: number) {
-    return lineupsVisibleForAll || canManageBothSides || viewerSide !== null || isBlockMutuallyRevealed(blockNumber);
+    return lineupsVisibleForAll || canManageBothSides || viewerSide === side || isBlockMutuallyRevealed(blockNumber);
   }
 
   function canEditLineup(side: MatchSide) {

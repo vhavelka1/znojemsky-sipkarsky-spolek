@@ -116,11 +116,12 @@ test.describe("captain match sheet concurrent autosave", () => {
       await logPhase(testInfo, "1-baseline", sessions, "Opened all three captain sessions and captured the initial match-sheet state.");
       await recordAndChangeLineups(sessions, recordedLineups, testInfo);
 
-      await logPhase(testInfo, "2-opponent-lineups", sessions, "Checking that opponent lineups are visible and grey before lineup confirmation.");
-      await assertOpponentLineupsEditable(sessions, recordedLineups);
+      await logPhase(testInfo, "2-opponent-lineups", sessions, "Checking that opponent lineups are hidden before lineup confirmation.");
+      await assertOpponentLineupsHidden(sessions, recordedLineups);
 
       await reloadAllSessions(sessions, "after lineup edits before reveal");
       await assertLineupsPreserved(sessions, recordedLineups, "after lineup edit reload");
+      await assertOpponentLineupsHidden(sessions, recordedLineups);
 
       await revealFirstBlockIfPossible(sessions, recordedLineups, irreversibleSteps, testInfo);
       await reloadAllSessions(sessions, "after lineup reveal");
@@ -611,14 +612,14 @@ async function assertLineupsPreserved(
   }
 }
 
-async function assertOpponentLineupsEditable(sessions: ActorSession[], records: RecordedPlayerLineup[]) {
+async function assertOpponentLineupsHidden(sessions: ActorSession[], records: RecordedPlayerLineup[]) {
   const kohouti = sessionByKey(sessions, "kohouti-1");
   const kobry = sessionByKey(sessions, "kobry");
   for (const record of records) {
     const observer = record.side === "away" ? kohouti : kobry;
-    const select = playerCell(observer.page, record).locator("select");
-    await expect(select).toHaveClass(/bg-slate-200/);
-    await expect(select).toHaveValue(record.testValue, { timeout: 15_000 });
+    const cell = playerCell(observer.page, record);
+    await expect(cell.getByText("Nasazení zatím není zobrazené.")).toBeAttached();
+    await expect(cell.locator("select")).toHaveCount(0);
   }
 }
 
@@ -697,6 +698,7 @@ async function revealFirstBlockIfPossible(
   await logPhase(testInfo, "5-lineup-reveal", sessions, "Attempting home lineup reveal followed by away lineup reveal when the UI allows it.");
   await revealFirstBlockSideIfPossible(sessionByKey(sessions, "kohouti-1"), "home", irreversibleSteps);
   await reloadAllSessions(sessions, "after home reveal attempt");
+  await assertOpponentLineupsHidden(sessions, records);
   await revealFirstBlockSideIfPossible(sessionByKey(sessions, "kobry"), "away", irreversibleSteps);
   await reloadAllSessions(sessions, "after away reveal attempt");
   await assertOpponentLineupsVisibleAfterReveal(sessions, records);

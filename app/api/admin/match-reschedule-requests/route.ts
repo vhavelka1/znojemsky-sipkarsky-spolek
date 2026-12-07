@@ -342,52 +342,21 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Tato žádost už byla zpracována." }, { status: 400 });
   }
 
-  const reviewedAt = new Date().toISOString();
-  if (action === "approve") {
-    const { error: matchError } = await supabase
-      .from("matches")
-      .update({ scheduled_at: rescheduleRequest.requested_scheduled_at })
-      .eq("id", rescheduleRequest.match_id)
-      .is("deleted_at", null);
-
-    if (matchError) {
-      return NextResponse.json({ error: matchError.message }, { status: 500 });
-    }
-  }
-
-  const { error: updateError } = await supabase
-    .from("match_reschedule_requests")
-    .update({
-      status: action === "approve" ? "approved" : "rejected",
-      reviewed_by_user_id: guard.profile!.userId,
-      reviewed_at: reviewedAt,
-      review_note: reviewNote,
-    })
-    .eq("id", id)
-    .is("deleted_at", null);
+  const { data: updated, error: updateError } = await supabase.rpc("review_match_reschedule_request", {
+    p_request_id: id,
+    p_approve: action === "approve",
+    p_reviewer_id: guard.profile!.userId,
+    p_review_note: reviewNote,
+  });
 
   if (updateError) {
+    if (updateError.message.includes("review_match_reschedule_request")) {
+      return NextResponse.json({ error: "Pro schvalování žádostí spusťte SQL soubor supabase/apply_atomic_reschedule_review_in_dashboard.sql v Supabase SQL Editoru." }, { status: 500 });
+    }
     return schemaError(updateError.message);
   }
 
-  if (action === "approve") {
-    const { error: rejectOthersError } = await supabase
-      .from("match_reschedule_requests")
-      .update({
-        status: "rejected",
-        reviewed_by_user_id: guard.profile!.userId,
-        reviewed_at: reviewedAt,
-        review_note: "Nahrazeno schválenou změnou termínu.",
-      })
-      .eq("match_id", rescheduleRequest.match_id)
-      .eq("status", "pending")
-      .neq("id", id)
-      .is("deleted_at", null);
-
-    if (rejectOthersError) {
-      return schemaError(rejectOthersError.message);
-    }
-  }
+  if (!updated) return NextResponse.json({ error: "Stav žádosti se mezitím změnil. Obnovte stránku." }, { status: 409 });
 
   return NextResponse.json({ ok: true });
 }

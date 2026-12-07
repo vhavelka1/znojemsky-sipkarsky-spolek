@@ -94,6 +94,7 @@ type PlayerStatistics = {
 type Score = { home_points: number; away_points: number; home_legs: number; away_legs: number };
 type MatchRescheduleRequest = {
   id: string;
+  requested_by_side: MatchSide | null;
   requested_scheduled_at: string;
   reason: string;
   status: "opponent_pending" | "pending" | "approved" | "rejected" | "cancelled";
@@ -1343,6 +1344,27 @@ export default function AdminMatchSheetPage({
     }
   }
 
+  async function cancelRescheduleRequest(id: string) {
+    setIsSubmittingReschedule(true);
+    setRescheduleNotice(null);
+    try {
+      const response = await adminFetch("/api/captain/match-reschedule-requests", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, action: "cancel" }),
+      });
+      const body = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) throw new Error(body.error ?? "Žádost se nepodařilo stáhnout.");
+      await loadRescheduleRequests();
+      setRescheduleNotice({ type: "success", text: "Žádost byla stažena. Můžete podat novou žádost." });
+    } catch (error) {
+      setRescheduleNotice({ type: "error", text: error instanceof Error ? error.message : "Žádost se nepodařilo stáhnout." });
+      await loadRescheduleRequests().catch(() => {});
+    } finally {
+      setIsSubmittingReschedule(false);
+    }
+  }
+
   function openRescheduleForm() {
     setRescheduleForm({
       requested_scheduled_at: payload.match ? dateTimeLocalValue(payload.match.scheduled_at) : "",
@@ -1830,6 +1852,11 @@ export default function AdminMatchSheetPage({
               <p className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-800">
                 {pendingRescheduleRequest.status === "opponent_pending" ? "Čeká žádost na potvrzení soupeřem" : "Čeká žádost na schválení moderátorem"}: {formatDateTime(pendingRescheduleRequest.requested_scheduled_at)}.
               </p>
+            ) : null}
+            {teamView && pendingRescheduleRequest && payload.viewer.side && pendingRescheduleRequest.requested_by_side === payload.viewer.side ? (
+              <Button disabled={isSubmittingReschedule} onClick={() => void cancelRescheduleRequest(pendingRescheduleRequest.id)} type="button" variant="secondary">
+                {isSubmittingReschedule ? "Stahuji..." : "Stáhnout žádost"}
+              </Button>
             ) : null}
           </div>
           <Button

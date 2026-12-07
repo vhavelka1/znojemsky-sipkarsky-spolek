@@ -457,12 +457,11 @@ async function forcedTeamSideForRequest(
 function canViewerSeeSideInBlock(
   viewer: SheetViewerContext,
   lineupsVisibleForAll: boolean,
-  revealSchemaReady: boolean,
   reveals: Set<string>,
   side: MatchSide,
   blockNumber: number | null,
 ) {
-  if (lineupsVisibleForAll || viewer.canManageBothSides || viewer.side !== null || !blockNumber) {
+  if (lineupsVisibleForAll || viewer.canManageBothSides || viewer.side === side || !blockNumber) {
     return true;
   }
 
@@ -946,8 +945,8 @@ async function loadSheetData(
 
     const normalizedGameType = normalizeGameType(savedGame.game_type);
     const blockNumber = blockNumberForOrder(savedGame.order_number);
-    const canSeeHome = canViewerSeeSideInBlock(viewer, lineupsVisibleForAll, revealSchemaReady, revealSet, "home", blockNumber);
-    const canSeeAway = canViewerSeeSideInBlock(viewer, lineupsVisibleForAll, revealSchemaReady, revealSet, "away", blockNumber);
+    const canSeeHome = canViewerSeeSideInBlock(viewer, lineupsVisibleForAll, revealSet, "home", blockNumber);
+    const canSeeAway = canViewerSeeSideInBlock(viewer, lineupsVisibleForAll, revealSet, "away", blockNumber);
     const homePlayerIds = canSeeHome
       ? playerIdsForSide("home", homeSlotCodes, normalizedGameType)
       : Array.from({ length: playerLimitForGame(normalizedGameType) }, () => "");

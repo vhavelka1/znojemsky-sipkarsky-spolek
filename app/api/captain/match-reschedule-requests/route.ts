@@ -76,7 +76,7 @@ export async function PATCH(request: Request) {
   const action = requiredString(body?.action);
   const opponentReviewNote = optionalString(body?.opponent_review_note);
 
-  if (!id || (action !== "approve" && action !== "reject")) {
+  if (!id || (action !== "approve" && action !== "reject" && action !== "cancel")) {
     return NextResponse.json({ error: "Vyberte zadost a platnou akci." }, { status: 400 });
   }
 
@@ -92,7 +92,7 @@ export async function PATCH(request: Request) {
     return schemaError(requestError?.message ?? "Žádost nebyla nalezena.");
   }
 
-  if (rescheduleRequest.status !== "opponent_pending") {
+  if (action === "cancel" ? !["opponent_pending", "pending"].includes(rescheduleRequest.status) : rescheduleRequest.status !== "opponent_pending") {
     return NextResponse.json({ error: "Tato žádost už není ve stavu čekání na soupeře." }, { status: 400 });
   }
 
@@ -125,29 +125,28 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: membershipError.message }, { status: 500 });
   }
 
-  const reviewerSide = (memberships ?? [])
-    .map((membership) => sideForMembership(match, membership))
-    .find((side): side is MatchSide => Boolean(side));
-  if (reviewerSide !== oppositeSide(rescheduleRequest.requested_by_side)) {
-    return NextResponse.json({ error: "Tuto žádost může potvrdit jen kapitán nebo zástupce soupeře." }, { status: 403 });
+  const requiredSide = action === "cancel" ? rescheduleRequest.requested_by_side : oppositeSide(rescheduleRequest.requested_by_side);
+  if (!(memberships ?? []).some((membership) => sideForMembership(match, membership) === requiredSide)) {
+    return NextResponse.json({ error: action === "cancel" ? "Žádost může stáhnout jen kapitán nebo zástupce žádajícího týmu." : "Tuto žádost může potvrdit jen kapitán nebo zástupce soupeře." }, { status: 403 });
   }
 
   const reviewedAt = new Date().toISOString();
-  const { error: updateError } = await supabase
+  const changes = action === "cancel"
+    ? { status: "cancelled" }
+    : { status: action === "approve" ? "pending" : "rejected", opponent_reviewed_by_user_id: requester.userId, opponent_reviewed_at: reviewedAt, opponent_review_note: opponentReviewNote };
+  const { data: updated, error: updateError } = await supabase
     .from("match_reschedule_requests")
-    .update({
-      status: action === "approve" ? "pending" : "rejected",
-      opponent_reviewed_by_user_id: requester.userId,
-      opponent_reviewed_at: reviewedAt,
-      opponent_review_note: opponentReviewNote,
-    })
+    .update(changes)
     .eq("id", id)
-    .eq("status", "opponent_pending")
-    .is("deleted_at", null);
+    .eq("status", rescheduleRequest.status)
+    .is("deleted_at", null)
+    .select("id")
+    .maybeSingle();
 
   if (updateError) {
     return schemaError(updateError.message);
   }
+  if (!updated) return NextResponse.json({ error: "Stav žádosti se mezitím změnil. Obnovte stránku." }, { status: 409 });
 
   return NextResponse.json({ ok: true });
 }
