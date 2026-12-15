@@ -9,6 +9,7 @@ import { type NumberFieldBaseline } from "@/components/matches/AutosaveNumberFie
 import { MatchInfo, MatchSheet, MatchStatisticsSection, type SheetDisagreement } from "@/components/matches/MatchSheet";
 import { calculateUsefulnessScore } from "@/lib/playerUsefulness";
 import { supabase } from "@/lib/supabase";
+import { mergeLiveScore } from "@/lib/matchLiveScores";
 
 type MatchStatus = "scheduled" | "played" | "awaiting_confirmation" | "confirmed" | "cancelled";
 type MatchGameType = "singles" | "doubles" | "cricket" | "tiebreak_701";
@@ -1522,6 +1523,17 @@ export default function AdminMatchSheetPage({
   useEffect(() => {
     const channel = supabase
       .channel(`match-sheet:${matchId}`)
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "match_games", filter: `match_id=eq.${matchId}` },
+        ({ new: row }) => {
+          const protectedFields = protectedFieldKeys();
+          setPayload((current) => ({
+            ...current,
+            games: current.games.map((game) => mergeLiveScore(game, row, protectedFields)),
+          }));
+        },
+      )
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "match_block_lineup_reveals", filter: `match_id=eq.${matchId}` },
