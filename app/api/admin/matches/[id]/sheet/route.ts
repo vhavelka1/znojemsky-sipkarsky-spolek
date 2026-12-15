@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { hasAtLeastRole, type AppRole } from "@/lib/appAuth";
 import { authorizeMatchAccess } from "@/lib/matchAccess";
+import { canSeeLineup } from "@/lib/matchLineupVisibility";
 import { createSupabaseAdminClient } from "@/lib/supabaseAdmin";
 import { teamLogoUrl } from "@/lib/teamLogos";
 
@@ -252,24 +253,8 @@ function parseSide(value: unknown): MatchSide | null {
   return value === "home" || value === "away" ? value : null;
 }
 
-function blockNumberForOrder(orderNumber: number) {
-  if (orderNumber >= 1 && orderNumber <= 4) return 1;
-  if (orderNumber >= 5 && orderNumber <= 8) return 2;
-  if (orderNumber >= 9 && orderNumber <= 10) return 3;
-  if (orderNumber >= 11 && orderNumber <= 12) return 4;
-  if (orderNumber >= 13 && orderNumber <= 14) return 5;
-  if (orderNumber >= 15 && orderNumber <= 16) return 6;
-  if (orderNumber >= 17 && orderNumber <= 18) return 7;
-  if (orderNumber === 19) return 8;
-  return null;
-}
-
 function revealKey(side: MatchSide, blockNumber: number) {
   return `${side}:${blockNumber}`;
-}
-
-function isBlockMutuallyRevealed(reveals: Set<string>, blockNumber: number) {
-  return reveals.has(revealKey("home", blockNumber)) && reveals.has(revealKey("away", blockNumber));
 }
 
 function normalizedTeamName(value: string | null | undefined) {
@@ -452,20 +437,6 @@ async function forcedTeamSideForRequest(
     .returns<TeamSeasonRow[]>();
 
   return resolveRequestedTeamSide(supabase, requester, match, matchTeamSeasons ?? [], teamSeasonId);
-}
-
-function canViewerSeeSideInBlock(
-  viewer: SheetViewerContext,
-  lineupsVisibleForAll: boolean,
-  reveals: Set<string>,
-  side: MatchSide,
-  blockNumber: number | null,
-) {
-  if (lineupsVisibleForAll || viewer.canManageBothSides || viewer.side === side || !blockNumber) {
-    return true;
-  }
-
-  return isBlockMutuallyRevealed(reveals, blockNumber);
 }
 
 async function confirmedSidesForMatch(supabase: ReturnType<typeof createSupabaseAdminClient>, matchId: string) {
@@ -920,16 +891,18 @@ async function loadSheetData(
 
     const assignedPlayers = playersByGame.get(savedGame.id) ?? [];
     const fixedPair = singlesSlotPairs.get(savedGame.order_number);
+    const canSeeHome = canSeeLineup(viewer, lineupsVisibleForAll, revealSet, "home", savedGame.order_number);
+    const canSeeAway = canSeeLineup(viewer, lineupsVisibleForAll, revealSet, "away", savedGame.order_number);
     const homeSlotCodes = fixedPair
       ? fixedPair.slice(0, 1)
-      : assignedPlayers
+      : (canSeeHome ? assignedPlayers : [])
           .filter((player) => player.side === "home")
           .sort((first, second) => first.position - second.position)
           .map((player) => player.slot_code)
           .filter((slotCode): slotCode is SlotCode => Boolean(slotCode));
     const awaySlotCodes = fixedPair
       ? fixedPair.slice(1, 2)
-      : assignedPlayers
+      : (canSeeAway ? assignedPlayers : [])
           .filter((player) => player.side === "away")
           .sort((first, second) => first.position - second.position)
           .map((player) => player.slot_code)
@@ -944,9 +917,6 @@ async function loadSheetData(
     };
 
     const normalizedGameType = normalizeGameType(savedGame.game_type);
-    const blockNumber = blockNumberForOrder(savedGame.order_number);
-    const canSeeHome = canViewerSeeSideInBlock(viewer, lineupsVisibleForAll, revealSet, "home", blockNumber);
-    const canSeeAway = canViewerSeeSideInBlock(viewer, lineupsVisibleForAll, revealSet, "away", blockNumber);
     const homePlayerIds = canSeeHome
       ? playerIdsForSide("home", homeSlotCodes, normalizedGameType)
       : Array.from({ length: playerLimitForGame(normalizedGameType) }, () => "");
@@ -974,12 +944,21 @@ async function loadSheetData(
   });
 
   const matchScore = calculateMatchScore(sheetGames);
-  const visibleGamePlayers = lineupsVisibleForAll || viewer.canManageBothSides
-    ? relevantGamePlayers
-    : relevantGamePlayers.filter((gamePlayer) => visiblePlayerIds.has(gamePlayer.player_id));
-  const visibleAchievements = lineupsVisibleForAll || viewer.canManageBothSides
-    ? achievements.data ?? []
-    : (achievements.data ?? []).filter((achievement) => visiblePlayerIds.has(achievement.player_id));
+  const gameOrderById = new Map((games.data ?? []).map((game) => [game.id, game.order_number]));
+  const visibleGamePlayers = relevantGamePlayers.filter((player) =>
+    canSeeLineup(viewer, lineupsVisibleForAll, revealSet, player.side, gameOrderById.get(player.match_game_id) ?? 0),
+  );
+  const visibleAssignments = new Set(visibleGamePlayers.map((player) => `${player.match_game_id}:${player.player_id}`));
+  const visibleAchievements = (achievements.data ?? []).filter((achievement) =>
+    visibleAssignments.has(`${achievement.match_game_id}:${achievement.player_id}`),
+  );
+  const gameIdByOrder = new Map((games.data ?? []).map((game) => [game.order_number, game.id]));
+  const visibleDisagreements = (disagreements.data ?? []).filter((entry) => {
+    if (!entry.field_key.startsWith("achievement:")) return true;
+    const [, order, playerId] = entry.field_key.split(":");
+    const gameId = gameIdByOrder.get(Number(order));
+    return Boolean(gameId && visibleAssignments.has(`${gameId}:${playerId}`));
+  });
   const statistics = buildStatistics(games.data ?? [], visibleGamePlayers);
   const visiblePayloadPlayerIds = new Set<string>();
   if (!viewer.canManageBothSides) {
@@ -1010,10 +989,10 @@ async function loadSheetData(
       players: visiblePlayers,
       games: sheetGames,
       achievements: visibleAchievements,
-      slots: slots.data ?? [],
+      slots: (slots.data ?? []).filter((slot) => lineupsVisibleForAll || viewer.canManageBothSides || slot.side === viewer.side),
       confirmations: confirmations.data ?? [],
       lineupReveals,
-      disagreements: disagreements.data ?? [],
+      disagreements: visibleDisagreements,
       lineupRevealSchemaReady: revealSchemaReady,
       viewer,
       matchScore,

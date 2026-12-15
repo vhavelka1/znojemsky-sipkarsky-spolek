@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { adminFetch } from "@/lib/adminFetch";
 import Link from "next/link";
@@ -1522,11 +1522,6 @@ export default function AdminMatchSheetPage({
   useEffect(() => {
     const channel = supabase
       .channel(`match-sheet:${matchId}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "match_player_slots", filter: `match_id=eq.${matchId}` },
-        scheduleRealtimeSheetReload,
-      )
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "match_block_lineup_reveals", filter: `match_id=eq.${matchId}` },

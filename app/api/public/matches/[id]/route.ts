@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createSupabaseAdminClient } from "@/lib/supabaseAdmin";
 import { teamLogoUrl } from "@/lib/teamLogos";
+import { canSeeLineup } from "@/lib/matchLineupVisibility";
 
 type RouteContext = {
   params: Promise<{ id: string }>;
@@ -233,7 +234,7 @@ export async function GET(_request: Request, context: RouteContext) {
       return NextResponse.json({ error: matchError?.message ?? "Zápas nebyl nalezen." }, { status: 404 });
     }
 
-    const [season, league, group, teamSeasons, teamsWithOptionalColumns, memberships, players, games, achievements, result] =
+    const [season, league, group, teamSeasons, teamsWithOptionalColumns, memberships, players, games, achievements, result, reveals] =
       await Promise.all([
         supabase.from("seasons").select("id, name").eq("id", match.season_id).is("deleted_at", null).single(),
         supabase.from("leagues").select("id, name").eq("id", match.league_id).is("deleted_at", null).single(),
@@ -245,6 +246,7 @@ export async function GET(_request: Request, context: RouteContext) {
         supabase.from("match_games").select("id, match_id, game_type, order_number, home_legs, away_legs, winner_side, updated_at").eq("match_id", id).is("deleted_at", null).order("order_number", { ascending: true }).returns<MatchGameRow[]>(),
         supabase.from("match_game_achievements").select("id, match_id, match_game_id, player_id, achievement_type, achievement_count").eq("match_id", id).is("deleted_at", null).returns<MatchAchievementRow[]>(),
         supabase.from("match_results").select("match_id, home_points, away_points").eq("match_id", id).is("deleted_at", null).maybeSingle<MatchResultRow>(),
+        supabase.from("match_block_lineup_reveals").select("side,block_number").eq("match_id", id).is("deleted_at", null),
       ]);
 
     const error =
@@ -261,7 +263,8 @@ export async function GET(_request: Request, context: RouteContext) {
       players.error ??
       games.error ??
       achievements.error ??
-      result.error;
+      result.error ??
+      reveals.error;
 
     if (error) {
       return missingSheetSchemaResponse(error.message) ?? NextResponse.json({ error: error.message }, { status: 500 });
@@ -297,7 +300,13 @@ export async function GET(_request: Request, context: RouteContext) {
     }
 
     const activeGameIdSet = new Set(activeGameIds);
-    const relevantGamePlayers = (gamePlayers.data ?? []).filter((gamePlayer) => activeGameIdSet.has(gamePlayer.match_game_id));
+    const gameOrder = new Map((games.data ?? []).map((game) => [game.id, game.order_number]));
+    const revealSet = new Set((reveals.data ?? []).map((reveal) => `${reveal.side}:${reveal.block_number}`));
+    const publicViewer = { side: null, canManageBothSides: false } as const;
+    const relevantGamePlayers = (gamePlayers.data ?? []).filter((player) =>
+      activeGameIdSet.has(player.match_game_id) &&
+      canSeeLineup(publicViewer, match.status === "confirmed", revealSet, player.side, gameOrder.get(player.match_game_id) ?? 0),
+    );
     const playersByGame = new Map<string, MatchGamePlayerRow[]>();
     relevantGamePlayers.forEach((gamePlayer) => {
       playersByGame.set(gamePlayer.match_game_id, [...(playersByGame.get(gamePlayer.match_game_id) ?? []), gamePlayer]);
@@ -337,7 +346,8 @@ export async function GET(_request: Request, context: RouteContext) {
         away_slot_codes: awaySlotCodes,
       };
     });
-    const achievementRows = (achievements.data ?? []).map((achievement) => ({
+    const visibleAssignments = new Set(relevantGamePlayers.map((player) => `${player.match_game_id}:${player.player_id}`));
+    const achievementRows = (achievements.data ?? []).filter((achievement) => visibleAssignments.has(`${achievement.match_game_id}:${achievement.player_id}`)).map((achievement) => ({
       ...achievement,
       order_number: sheetGames.find((game) => game.id === achievement.match_game_id)?.order_number ?? 1,
     }));
