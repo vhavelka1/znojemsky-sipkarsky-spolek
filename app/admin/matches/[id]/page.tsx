@@ -1544,9 +1544,22 @@ export default function AdminMatchSheetPage({
         { event: "*", schema: "public", table: "match_confirmations", filter: `match_id=eq.${matchId}` },
         scheduleRealtimeSheetReload,
       )
-      .subscribe();
+      .subscribe((status) => {
+        // Postgres Changes does not replay messages missed while disconnected.
+        if (status === "SUBSCRIBED" && document.visibilityState === "visible") {
+          scheduleRealtimeSheetReload();
+        }
+      });
+
+    const recoverVisibleSheet = () => {
+      if (document.visibilityState === "visible") scheduleRealtimeSheetReload();
+    };
+    document.addEventListener("visibilitychange", recoverVisibleSheet);
+    window.addEventListener("online", recoverVisibleSheet);
 
     return () => {
+      document.removeEventListener("visibilitychange", recoverVisibleSheet);
+      window.removeEventListener("online", recoverVisibleSheet);
       if (realtimeReloadTimer.current) {
         clearTimeout(realtimeReloadTimer.current);
         realtimeReloadTimer.current = null;

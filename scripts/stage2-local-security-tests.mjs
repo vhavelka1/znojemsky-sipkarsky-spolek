@@ -99,8 +99,12 @@ test("Stage 1: local APIs and database enforce block-specific lineup visibility"
       page.on("response", (response) => { if (response.request().method() === "GET" && new URL(response.url()).pathname === path && response.ok()) sheetRequests++; });
       await page.goto(new URL(`/muj-tym/zapasy/${ids.match}`, appUrl).href, { waitUntil: "domcontentloaded" });
       await page.getByRole("heading", { name: "Zápis zápasu" }).waitFor({ state: "visible", timeout: 30_000 });
-      await page.waitForTimeout(7000);
+      await page.waitForTimeout(12000);
       assert.ok(sheetRequests >= 2, "The existing five-second sheet polling must remain active");
+      // Reconnection must initiate recovery promptly, without waiting for polling.
+      const recovery = page.waitForResponse((response) => response.request().method() === "GET" && new URL(response.url()).pathname === path && response.ok(), { timeout: 4000 });
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await recovery;
       const score = page.getByRole("textbox", { name: "Legy domácí hra 1", exact: true });
       await score.waitFor({ state: "visible" });
       await page.route(`**/api/admin/matches/${ids.match}/sheet**`, (route) => route.abort());
