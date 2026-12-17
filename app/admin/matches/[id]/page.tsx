@@ -1109,6 +1109,7 @@ export default function AdminMatchSheetPage({
   const pendingFields = useRef(new Set<string>());
   const didAutoOpenRescheduleForm = useRef(false);
   const realtimeReloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const realtimeChannel = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const sheetLoadSequence = useRef(0);
   const lastAccessToken = useRef<string | null>(null);
 
@@ -1285,6 +1286,11 @@ export default function AdminMatchSheetPage({
     }, 300);
   }
 
+  function notifyPublicSheetChange() {
+    // Only public reveal/confirmation changes send an empty wake-up signal.
+    void realtimeChannel.current?.send({ type: "broadcast", event: "refresh", payload: {} }).catch(() => {});
+  }
+
   async function handleRescheduleRequest() {
     if (!payload.match) return;
     const requestedScheduledAt = new Date(rescheduleForm.requested_scheduled_at);
@@ -1386,6 +1392,7 @@ export default function AdminMatchSheetPage({
       });
       const body = (await response.json().catch(() => ({}))) as SheetPayload;
       if (!response.ok) throw new Error(body.error ?? "Potvrzení zápisu se nepodařilo uložit.");
+      notifyPublicSheetChange();
       await loadSheet();
     } catch (confirmError) {
       setError(confirmError instanceof Error ? confirmError.message : "Potvrzení zápisu se nepodařilo uložit.");
@@ -1404,6 +1411,7 @@ export default function AdminMatchSheetPage({
       });
       const body = (await response.json().catch(() => ({}))) as SheetPayload;
       if (!response.ok) throw new Error(body.error ?? "Zápis se nepodařilo odemknout.");
+      notifyPublicSheetChange();
       await loadSheet();
     } catch (unlockError) {
       setError(unlockError instanceof Error ? unlockError.message : "Zápis se nepodařilo odemknout.");
@@ -1445,6 +1453,7 @@ export default function AdminMatchSheetPage({
       if (!response.ok) {
         throw new Error(body.error ?? "Nasazení se nepodařilo zobrazit soupeři.");
       }
+      notifyPublicSheetChange();
       const lineupReveal = body.lineupReveal ?? {
         match_id: matchId,
         side,
@@ -1523,6 +1532,7 @@ export default function AdminMatchSheetPage({
   useEffect(() => {
     const channel = supabase
       .channel(`match-sheet:${matchId}`)
+      .on("broadcast", { event: "refresh" }, scheduleRealtimeSheetReload)
       .on(
         "postgres_changes",
         { event: "UPDATE", schema: "public", table: "match_games", filter: `match_id=eq.${matchId}` },
@@ -1551,6 +1561,7 @@ export default function AdminMatchSheetPage({
         }
       });
 
+    realtimeChannel.current = channel;
     const recoverVisibleSheet = () => {
       if (document.visibilityState === "visible") scheduleRealtimeSheetReload();
     };
@@ -1564,6 +1575,7 @@ export default function AdminMatchSheetPage({
         clearTimeout(realtimeReloadTimer.current);
         realtimeReloadTimer.current = null;
       }
+      if (realtimeChannel.current === channel) realtimeChannel.current = null;
       void supabase.removeChannel(channel);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
