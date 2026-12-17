@@ -101,20 +101,24 @@ test("Stage 1: local APIs and database enforce block-specific lineup visibility"
       await page.getByRole("heading", { name: "Zápis zápasu" }).waitFor({ state: "visible", timeout: 30_000 });
       await page.waitForTimeout(12000);
       assert.ok(sheetRequests >= 2, "The existing five-second sheet polling must remain active");
-      // Reconnection must initiate recovery promptly, without waiting for polling.
-      const recovery = page.waitForResponse((response) => response.request().method() === "GET" && new URL(response.url()).pathname === path && response.ok(), { timeout: 4000 });
-      await page.evaluate(() => window.dispatchEvent(new Event("online")));
-      await recovery;
       const score = page.getByRole("textbox", { name: "Legy domácí hra 1", exact: true });
       await score.waitFor({ state: "visible" });
-      await page.route(`**/api/admin/matches/${ids.match}/sheet**`, (route) => route.abort());
+      // Make a change while the browser is offline; it cannot receive its event.
+      await page.context().setOffline(true);
       check(await admin.from("match_games").update({ home_legs: 1 }).eq("id", ids.otherGame));
+      assert.equal(await score.inputValue(), "0");
+      const recovery = page.waitForResponse((response) => response.request().method() === "GET" && new URL(response.url()).pathname === path && response.ok(), { timeout: 4000 });
+      await page.context().setOffline(false);
+      await recovery;
       await page.waitForFunction(() => document.querySelector('[aria-label="Legy domácí hra 1"]')?.value === "1", null, { timeout: 4000 });
+      await page.route(`**/api/admin/matches/${ids.match}/sheet**`, (route) => route.abort());
+      check(await admin.from("match_games").update({ home_legs: 2 }).eq("id", ids.otherGame));
+      await page.waitForFunction(() => document.querySelector('[aria-label="Legy domácí hra 1"]')?.value === "2", null, { timeout: 4000 });
       await score.focus();
-      await score.fill("2");
+      await score.fill("1");
       check(await admin.from("match_games").update({ home_legs: 3 }).eq("id", ids.otherGame));
       await page.waitForTimeout(1000);
-      assert.equal(await score.inputValue(), "2", "A live score must not overwrite a focused draft");
+      assert.equal(await score.inputValue(), "1", "A live score must not overwrite a focused draft");
     }
     const historyPath = `/api/admin/matches/${ids.match}/sheet/history`;
     const homeHistory = await request(historyPath, users[0]);

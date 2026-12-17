@@ -9,7 +9,7 @@ import { type NumberFieldBaseline } from "@/components/matches/AutosaveNumberFie
 import { MatchInfo, MatchSheet, MatchStatisticsSection, type SheetDisagreement } from "@/components/matches/MatchSheet";
 import { calculateUsefulnessScore } from "@/lib/playerUsefulness";
 import { supabase } from "@/lib/supabase";
-import { mergeLiveScore } from "@/lib/matchLiveScores";
+import { mergeLiveScore, preserveNewerLiveScore } from "@/lib/matchLiveScores";
 
 type MatchStatus = "scheduled" | "played" | "awaiting_confirmation" | "confirmed" | "cancelled";
 type MatchGameType = "singles" | "doubles" | "cricket" | "tiebreak_701";
@@ -340,7 +340,7 @@ function mergeGameWithProtectedFields(
   serverGame: SheetGame,
   protectedFields: Set<string>,
 ) {
-  const merged = normalizeGame(serverGame);
+  const merged = preserveNewerLiveScore(normalizeGame(serverGame), currentGame);
   const orderNumber = serverGame.order_number;
 
   if (fieldIsProtected(gameFieldKey(orderNumber, "home_legs"), protectedFields)) {

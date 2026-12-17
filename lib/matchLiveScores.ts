@@ -21,3 +21,8 @@ export function mergeLiveScore<T extends ScoreGame>(game: T, row: Record<string,
   const winner = home === winningLegs && away < winningLegs ? "home" : away === winningLegs && home < winningLegs ? "away" : null;
   return { ...game, updated_at: row.updated_at, home_legs: home, away_legs: away, winner_side: winner };
 }
+
+/** Keep a live score delivered after a snapshot request began. */
+export function preserveNewerLiveScore<T extends ScoreGame>(snapshot: T, current: T): T {
+  return mergeLiveScore(snapshot, { ...current, deleted_at: null }, new Set());
+}
