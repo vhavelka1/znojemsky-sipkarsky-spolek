@@ -11,7 +11,7 @@ const id = () => randomUUID();
 const check = (result) => { if (result.error) throw new Error(result.error.message); return result.data; };
 const client = (key) => createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 
-test("Stage 1: local APIs and database enforce block-specific lineup visibility", { timeout: 120_000 }, async () => {
+test("Stage 1: local APIs and database enforce block-specific lineup visibility", { timeout: 180_000 }, async () => {
   assert.equal(process.env.ZSS_LOCAL_SYNTHETIC_ONLY, "true");
   for (const address of [url, appUrl]) assert.ok(["localhost", "127.0.0.1", "::1"].includes(new URL(address).hostname), "Refusing non-local host");
   assert.ok(anonKey && serviceKey);
@@ -99,8 +99,15 @@ test("Stage 1: local APIs and database enforce block-specific lineup visibility"
       page.on("response", (response) => { if (response.request().method() === "GET" && new URL(response.url()).pathname === path && response.ok()) sheetRequests++; });
       await page.goto(new URL(`/muj-tym/zapasy/${ids.match}`, appUrl).href, { waitUntil: "domcontentloaded" });
       await page.getByRole("heading", { name: "Zápis zápasu" }).waitFor({ state: "visible", timeout: 30_000 });
-      await page.waitForTimeout(12000);
-      assert.ok(sheetRequests >= 2, "The existing five-second sheet polling must remain active");
+      // Initial subscription can itself cause a refresh. Then observe a complete
+      // jittered interval to ensure polling is neither five seconds nor disabled.
+      await page.waitForTimeout(8000);
+      const beforePoll = sheetRequests;
+      const start = Date.now();
+      await page.waitForResponse((response) => response.request().method() === "GET" && new URL(response.url()).pathname === path && response.ok(), { timeout: 75000 });
+      const elapsed = Date.now() - start;
+      assert.ok(elapsed >= 30000, `Unexpected early sheet polling after ${elapsed} ms`);
+      assert.equal(sheetRequests, beforePoll + 1, "One scheduled refresh should occur");
       const score = page.getByRole("textbox", { name: "Legy domácí hra 1", exact: true });
       await score.waitFor({ state: "visible" });
       // Make a change while the browser is offline; it cannot receive its event.
@@ -111,6 +118,17 @@ test("Stage 1: local APIs and database enforce block-specific lineup visibility"
       await page.context().setOffline(false);
       await recovery;
       await page.waitForFunction(() => document.querySelector('[aria-label="Legy domácí hra 1"]')?.value === "1", null, { timeout: 4000 });
+      // Realtime changes to a reveal and a confirmation refresh without polling.
+      await page.waitForTimeout(1000);
+      const refreshed = () => page.waitForResponse((response) => response.request().method() === "GET" && new URL(response.url()).pathname === path && response.ok(), { timeout: 5000 });
+      let refresh = refreshed();
+      check(await admin.from("match_block_lineup_reveals").insert({ match_id: ids.match, side: "home", block_number: 1, revealed_by_player_id: users[0].player }));
+      await refresh;
+      refresh = refreshed();
+      const confirmation = check(await admin.from("match_confirmations").insert({ match_id: ids.match, side: "away", captain_player_id: users[1].player }).select("id").single());
+      await refresh;
+      check(await admin.from("match_confirmations").delete().eq("id", confirmation.id));
+      await page.waitForTimeout(1000);
       await page.route(`**/api/admin/matches/${ids.match}/sheet**`, (route) => route.abort());
       check(await admin.from("match_games").update({ home_legs: 2 }).eq("id", ids.otherGame));
       await page.waitForFunction(() => document.querySelector('[aria-label="Legy domácí hra 1"]')?.value === "2", null, { timeout: 4000 });
@@ -120,6 +138,14 @@ test("Stage 1: local APIs and database enforce block-specific lineup visibility"
       await page.waitForTimeout(1000);
       assert.equal(await score.inputValue(), "1", "A live score must not overwrite a focused draft");
     }
+    // Independent edits made concurrently through the real authenticated API.
+    const revision = game(await request(`${path}?view=team&team_season_id=${ids.home}`, users[0])).updated_at;
+    const changes = await Promise.all([[users[0], ids.home, "home_legs"], [users[1], ids.away, "away_legs"]].map(([user, team, field]) =>
+      request(`${path}?view=team&team_season_id=${team}`, user, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ cell: { type: "legs", order_number: 9, [field]: 1, expected_count: 0, expected_updated_at: revision, edited: true, request_id: id() } }) })
+    ));
+    for (const result of changes) assert.equal(result.status, 200, `concurrent save: ${JSON.stringify(result.body)}`);
+    const afterConcurrent = game(await request(`${path}?view=team&team_season_id=${ids.home}`, users[0]));
+    assert.equal(afterConcurrent.home_legs, 1); assert.equal(afterConcurrent.away_legs, 1);
     const historyPath = `/api/admin/matches/${ids.match}/sheet/history`;
     const homeHistory = await request(historyPath, users[0]);
     const staffHistory = await request(historyPath, users[4]);

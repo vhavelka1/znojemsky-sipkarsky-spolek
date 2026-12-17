@@ -231,17 +231,12 @@ test("mobile fields autosave without confirmation controls and reject invalid in
 });
 
 
-test("a captain can edit and confirm the grey opponent lineup after a warning", async ({ page, baseURL }) => {
+test("a captain cannot see an unrevealed opponent lineup", async ({ page, baseURL }) => {
   const fixture = await mockSheet(page, baseURL!, true);
-  const opponent = page.locator("tr").filter({ has: page.getByRole("textbox", { name: "Legy hosté hra 1", exact: true }) }).locator("select").last();
-  await expect(opponent).toHaveClass(/bg-slate-200/);
-  await opponent.selectOption("away-player");
-  await expect.poll(() => fixture.writes.some((cell) => cell.type === "player" && cell.side === "away" && cell.player_id === "away-player")).toBe(true);
-  const button = page.getByRole("button", { name: "Potvrdit nasazení", exact: true }).nth(1);
-  await expect(button).toHaveClass(/bg-slate-100/);
-  page.once("dialog", async (dialog) => { expect(dialog.message()).toContain("soupeře"); expect(dialog.message()).toContain("zaznamenána"); await dialog.accept(); });
-  await button.click();
-  await expect.poll(() => fixture.writes.some((cell) => cell.type === "lineup_reveal" && cell.side === "away")).toBe(true);
+  const row = page.locator("tr").filter({ has: page.getByRole("textbox", { name: "Legy hosté hra 1", exact: true }) });
+  await expect(row.getByText("Nasazení zatím není zobrazené.")).toBeAttached();
+  await expect(row.locator("select")).toHaveCount(1);
+  expect(fixture.writes).toHaveLength(0);
 });
 
 

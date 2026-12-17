@@ -1571,12 +1571,17 @@ export default function AdminMatchSheetPage({
 
   useEffect(() => {
     if (teamView && !isAuthReady) return;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
-        void loadSheet({ merge: true, showLoading: false, refreshRescheduleRequests: false });
-      }
-    }, 5000);
-    return () => window.clearInterval(timer);
+    let timer: ReturnType<typeof setTimeout>;
+    function scheduleRefresh() {
+      timer = setTimeout(() => {
+        if (document.visibilityState === "visible") {
+          void loadSheet({ merge: true, showLoading: false, refreshRescheduleRequests: false });
+        }
+        scheduleRefresh();
+      }, 48_000 + Math.random() * 24_000);
+    }
+    scheduleRefresh();
+    return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [matchId, sheetApiUrl, teamView, isAuthReady, authRefreshKey]);
 
