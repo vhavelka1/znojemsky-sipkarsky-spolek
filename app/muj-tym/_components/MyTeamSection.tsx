@@ -1175,6 +1175,7 @@ export function MyTeamSection({ section }: { section: MyTeamSectionKey }) {
                       >
                         Otevřít zápis
                       </Link>
+                      <Link className="rounded-full border border-[#EF233C] px-4 py-2 text-sm font-black text-[#EF233C]" href={`/muj-tym/zapasy/${match.id}/jednoduchy?team_season_id=${match.teamSeasonId}`}>Otevřít jednoduchý zápis</Link>
                     </div>
                   </div>
                 </article>
