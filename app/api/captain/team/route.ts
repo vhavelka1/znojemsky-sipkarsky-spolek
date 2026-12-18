@@ -593,6 +593,7 @@ export async function GET(request: Request) {
           .from("match_results")
           .select("match_id, home_points, away_points")
           .in("match_id", matchIds)
+          .is("deleted_at", null)
           .returns<MatchResultRow[]>()
       : Promise.resolve({ data: [] as MatchResultRow[], error: null }),
     matchTeamSeasonIds.length > 0
