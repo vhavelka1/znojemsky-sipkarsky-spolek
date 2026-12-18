@@ -93,6 +93,7 @@ type PublicMatch = {
 };
 
 type PublicMatchBye = {
+  groupId: string;
   roundNumber: number;
   team: PublicMatchTeam;
 };
@@ -223,7 +224,8 @@ export async function GET(request: NextRequest) {
       ) ??
       leagueRows.find((league) => league.season_id === selectedSeasonId) ??
       null;
-    const selectedGroup =
+    const allGroupsSelected = request.nextUrl.searchParams.get("group_id") === "all";
+    const selectedGroup = allGroupsSelected ? null :
       groupRows.find(
         (group) =>
           group.id === request.nextUrl.searchParams.get("group_id") &&
@@ -320,15 +322,16 @@ export async function GET(request: NextRequest) {
       ? requestedRoundNumber
       : null;
 
-    const byes: PublicMatchBye[] = roundNumbers.flatMap((roundNumber) => {
-      const roundMatches = matchesForSelectedCompetition.filter((match) => match.roundNumber === roundNumber);
-      const playingTeamSeasonIds = new Set(
-        roundMatches.flatMap((match) => [match.homeTeam.teamSeasonId, match.awayTeam.teamSeasonId]),
-      );
-
-      return availableTeams
-        .filter((team) => !playingTeamSeasonIds.has(team.teamSeasonId))
-        .map((team) => ({ roundNumber, team }));
+    const byes: PublicMatchBye[] = selectedGroupIds.flatMap((groupId) => {
+      const groupMatches = matchesForSelectedCompetition.filter((match) => match.groupId === groupId);
+      const groupTeamIds = new Set(assignmentRows.filter((assignment) => assignment.league_group_id === groupId).map((assignment) => assignment.team_season_id));
+      if (groupTeamIds.size === 0) groupMatches.forEach((match) => { groupTeamIds.add(match.homeTeam.teamSeasonId); groupTeamIds.add(match.awayTeam.teamSeasonId); });
+      return roundNumbers.flatMap((roundNumber) => {
+        const roundMatches = groupMatches.filter((match) => match.roundNumber === roundNumber);
+        if (roundMatches.length === 0) return [];
+        const playing = new Set(roundMatches.flatMap((match) => [match.homeTeam.teamSeasonId, match.awayTeam.teamSeasonId]));
+        return [...groupTeamIds].filter((id) => !playing.has(id)).map((id) => ({ groupId, roundNumber, team: teamPayload(id) }));
+      });
     });
 
     const filteredMatches = matchesForSelectedCompetition
@@ -360,7 +363,7 @@ export async function GET(request: NextRequest) {
       selected: {
         seasonId: selectedSeasonId,
         leagueId: selectedLeague?.id ?? "",
-        groupId: selectedGroup?.id ?? "",
+        groupId: allGroupsSelected ? "all" : selectedGroup?.id ?? "",
         teamSeasonId: selectedTeamSeasonId,
         roundNumber: selectedRoundNumber ? String(selectedRoundNumber) : "",
       },

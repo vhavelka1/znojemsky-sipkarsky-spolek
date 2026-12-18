@@ -51,6 +51,7 @@ type PublicMatch = {
 };
 
 type PublicMatchBye = {
+  groupId: string;
   roundNumber: number;
   team: MatchTeam;
 };
@@ -86,6 +87,7 @@ type ViewMode = "rounds" | "team";
 type MatchSideFilter = "all" | "home" | "away";
 
 type RoundSection = {
+  groupId: string;
   roundNumber: number | null;
   label: string;
   dateRange: string | null;
@@ -253,40 +255,20 @@ function TeamLogo({
 }
 
 function groupMatchesByRound(matches: PublicMatch[], byes: PublicMatchBye[]): RoundSection[] {
-  const sections = new Map<string, PublicMatch[]>();
-  const byesByRound = new Map<number, PublicMatchBye[]>();
-
-  matches.forEach((match) => {
-    const key = match.roundNumber === null ? "without-round" : String(match.roundNumber);
-    sections.set(key, [...(sections.get(key) ?? []), match]);
-  });
-
-  byes.forEach((bye) => {
-    byesByRound.set(bye.roundNumber, [...(byesByRound.get(bye.roundNumber) ?? []), bye]);
-    const key = String(bye.roundNumber);
-    if (!sections.has(key)) sections.set(key, []);
-  });
-
-  return Array.from(sections.entries())
-    .map(([key, roundMatches]) => {
-      const roundNumber = key === "without-round" ? null : Number(key);
-      return {
-        roundNumber,
-        label: roundNumber === null ? "Bez určeného kola" : `${roundNumber}. kolo`,
-        dateRange: formatRoundRange(roundMatches),
-        matches: [...roundMatches].sort((first, second) => {
-          const dateDifference = new Date(first.scheduledAt).getTime() - new Date(second.scheduledAt).getTime();
-          if (dateDifference !== 0) return dateDifference;
-          return first.id.localeCompare(second.id);
-        }),
-        byes: roundNumber === null ? [] : byesByRound.get(roundNumber) ?? [],
-      };
-    })
-    .sort((first, second) => {
-      const firstRound = first.roundNumber ?? Number.MAX_SAFE_INTEGER;
-      const secondRound = second.roundNumber ?? Number.MAX_SAFE_INTEGER;
-      return firstRound - secondRound;
-    });
+  const sections = new Map<string, { groupId: string; roundNumber: number | null; matches: PublicMatch[]; byes: PublicMatchBye[] }>();
+  function section(groupId: string, roundNumber: number | null) {
+    const key = `${groupId}:${roundNumber ?? "none"}`;
+    if (!sections.has(key)) sections.set(key, { groupId, roundNumber, matches: [], byes: [] });
+    return sections.get(key)!;
+  }
+  matches.forEach((match) => section(match.groupId, match.roundNumber).matches.push(match));
+  byes.forEach((bye) => section(bye.groupId, bye.roundNumber).byes.push(bye));
+  return [...sections.values()].map((item) => ({
+    ...item,
+    label: item.roundNumber === null ? "Bez určeného kola" : `${item.roundNumber}. kolo`,
+    dateRange: formatRoundRange(item.matches),
+    matches: item.matches.sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime() || a.id.localeCompare(b.id)),
+  })).sort((a, b) => (a.roundNumber ?? Number.MAX_SAFE_INTEGER) - (b.roundNumber ?? Number.MAX_SAFE_INTEGER) || a.groupId.localeCompare(b.groupId));
 }
 
 function buildTeamProgram(matches: PublicMatch[], byes: PublicMatchBye[]): TeamProgramItem[] {
@@ -739,11 +721,12 @@ export default function PublicMatchesPage() {
                 className="rounded-2xl border border-[#D8E4F2] bg-[#F4F8FF] px-4 py-3 text-sm font-bold outline-none transition focus:border-[#0F4FA8] disabled:cursor-not-allowed disabled:text-slate-400"
                 disabled={!hasGroupsForSelectedLeague}
                 onChange={(event) =>
-                  changeFilters({ ...filters, groupId: event.target.value, teamSeasonId: "", roundNumber: "" }, "rounds")
+                  changeFilters({ ...filters, groupId: event.target.value, teamSeasonId: "" }, "rounds")
                 }
                 value={filters.groupId}
               >
                 <option value="">{hasGroupsForSelectedLeague ? "Vyberte skupinu" : "Liga nemá skupiny"}</option>
+                {hasGroupsForSelectedLeague ? <option value="all">Všechny skupiny</option> : null}
                 {filteredGroups.map((group) => (
                   <option key={group.id} value={group.id}>
                     {group.name}
@@ -902,12 +885,12 @@ export default function PublicMatchesPage() {
         ) : (
           <div className="flex flex-col gap-10">
             {roundSections.map((section) => (
-              <section key={section.label}>
+              <section key={`${section.groupId}:${section.label}`}>
                 <div className="mb-5 flex flex-wrap items-end justify-between gap-4 border-b border-[#D8E4F2] pb-4">
                   <div>
                     <p className="text-xs font-black uppercase tracking-[0.16em] text-[#EF233C]">Ligový program</p>
                     <h2 className="mt-1 text-3xl font-black tracking-tight text-[#061A3A]">
-                      {section.label}{selectedGroup ? ` - ${selectedGroup.name}` : ""}
+                      {section.label}{groups.find((group) => group.id === section.groupId) ? ` - ${groups.find((group) => group.id === section.groupId)?.name}` : ""}
                     </h2>
                   </div>
                   {section.dateRange ? (

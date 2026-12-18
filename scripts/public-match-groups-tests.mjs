@@ -1,0 +1,30 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { createClient } from '@supabase/supabase-js';
+const url=process.env.ZSS_LOCAL_SUPABASE_URL, key=process.env.ZSS_LOCAL_SUPABASE_SERVICE_KEY, app=process.env.ZSS_LOCAL_APP_URL;
+test('all groups retain the selected round and group-specific byes', {timeout:60000}, async () => {
+  for(const value of [url,app]) assert.ok(['localhost','127.0.0.1','::1'].includes(new URL(value).hostname));
+  const db=createClient(url,key,{auth:{persistSession:false}}); const id=()=>randomUUID(); const ids={season:id(),league:id(),a:id(),b:id(),teams:Array.from({length:5},id),seasons:Array.from({length:5},id)};
+  const ok=r=>{if(r.error) throw r.error; return r.data};
+  ok(await db.from('seasons').insert({id:ids.season,name:`Test ${id()}`,starts_on:'2026-01-01',ends_on:'2027-12-31',transfer_deadline_on:'2027-01-01'}));
+  ok(await db.from('leagues').insert({id:ids.league,season_id:ids.season,name:'Test league'}));
+  ok(await db.from('league_groups').insert([{id:ids.a,league_id:ids.league,name:'Test A'},{id:ids.b,league_id:ids.league,name:'Test B'}]));
+  ok(await db.from('teams').insert(ids.teams.map(x=>({id:x,name:`Test ${x}`,slug:`test-${x}`}))));
+  ok(await db.from('team_seasons').insert(ids.seasons.map((x,i)=>({id:x,team_id:ids.teams[i],season_id:ids.season}))));
+  ok(await db.from('league_group_teams').insert(ids.seasons.map((x,i)=>({id:id(),league_group_id:i<3?ids.a:ids.b,team_season_id:x}))));
+  ok(await db.from('matches').insert([{id:id(),season_id:ids.season,league_id:ids.league,group_id:ids.a,home_team_id:ids.seasons[0],away_team_id:ids.seasons[1],scheduled_at:'2027-02-01T18:00:00Z',round_number:3},{id:id(),season_id:ids.season,league_id:ids.league,group_id:ids.b,home_team_id:ids.seasons[3],away_team_id:ids.seasons[4],scheduled_at:'2027-02-01T18:00:00Z',round_number:3}]));
+  const params=new URLSearchParams({season_id:ids.season,league_id:ids.league,group_id:'all',round_number:'3'});
+  const read=async()=>{const r=await fetch(`${app}/api/public/matches?${params}`);assert.equal(r.status,200);return r.json()};
+  const both=await read(); assert.equal(both.selected.groupId,'all'); assert.equal(both.selected.roundNumber,'3'); assert.deepEqual(new Set(both.matches.map(m=>m.groupId)),new Set([ids.a,ids.b])); assert.deepEqual(both.byes.map(b=>b.team.teamSeasonId),[ids.seasons[2]]);
+  params.set('group_id',ids.b); const one=await read(); assert.equal(one.selected.roundNumber,'3'); assert.equal(one.matches.length,1); assert.equal(one.matches[0].groupId,ids.b); assert.equal(one.byes.length,0);
+  const {chromium}=await import('@playwright/test'); const browser=await chromium.launch({headless:true}); try {const page=await browser.newPage();params.set('group_id','all');await page.goto(`${app}/zapasy?${params}`,{waitUntil:'domcontentloaded'});await page.getByRole('heading',{name:'3. kolo - Test A'}).waitFor({timeout:30000});await page.getByRole('heading',{name:'3. kolo - Test B'}).waitFor();await page.locator('label').filter({hasText:/^Skupina/}).locator('select').selectOption(ids.b);await page.getByRole('heading',{name:'3. kolo - Test B'}).waitFor();assert.equal(await page.locator('label').filter({hasText:/^Kolo/}).locator('select').inputValue(),'3');await page.locator('label').filter({hasText:/^Skupina/}).locator('select').selectOption('all');await page.getByRole('heading',{name:'3. kolo - Test A'}).waitFor();assert.equal(await page.locator('label').filter({hasText:/^Kolo/}).locator('select').inputValue(),'3');}finally{await browser.close()}
+  ok(await db.from('matches').delete().eq('season_id',ids.season));
+  ok(await db.from('league_group_teams').delete().in('league_group_id',[ids.a,ids.b]));
+  ok(await db.from('team_seasons').delete().in('id',ids.seasons));
+  ok(await db.from('teams').delete().in('id',ids.teams));
+  ok(await db.from('league_groups').delete().in('id',[ids.a,ids.b]));
+  ok(await db.from('leagues').delete().eq('id',ids.league));
+  ok(await db.from('seasons').delete().eq('id',ids.season));
+  await db.realtime.disconnect();
+});
